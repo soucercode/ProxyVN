@@ -1,9 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// Patches screen: one bundled .3105 file = one independent feature.
-/// The list is generated directly from LocalPatchDefinitions, so adding a
-/// new bundled patch only requires adding its definition/resource.
 struct GamePatchesView: View {
     let game: RemoteGameSummary
     @ObservedObject var store: PatchProjectStore
@@ -305,12 +302,15 @@ struct GamePatchesView: View {
         }
     }
 
+    // MARK: - Icon mapping (ĐÃ UPDATE)
     private func iconName(for definition: LocalPatchDefinition) -> String {
         switch definition.feature {
         case .aimBody, .aimNeckV1, .aimNeckV2, .magicV4, .aimDrag:
             return "bolt.fill"
         case .location:
             return "location.fill"
+        case .cacheRes:
+            return "doc.badge.gearshape"
         }
     }
 
@@ -322,6 +322,7 @@ struct GamePatchesView: View {
         case .magicV4: return .green
         case .aimDrag: return .purple
         case .location: return .gray
+        case .cacheRes: return .cyan
         }
     }
 
