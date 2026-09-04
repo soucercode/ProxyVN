@@ -14,7 +14,6 @@ enum LocalGameVariant: String, CaseIterable, Identifiable {
         switch self {
         case .freeFire:
             return "Free Fire"
-
         case .freeFireMax:
             return "Free Fire Max"
         }
@@ -24,7 +23,6 @@ enum LocalGameVariant: String, CaseIterable, Identifiable {
         switch self {
         case .freeFire:
             return "FreeFire"
-
         case .freeFireMax:
             return "FreeFireMax"
         }
@@ -38,6 +36,9 @@ enum LocalPatchFeature: String, CaseIterable, Identifiable {
     case aimNeckV1 = "Proxy Aim Neck V1"
     case aimNeckV2 = "Proxy Aim Neck V2"
     case magicV4 = "Magic V4"
+    case aimDrag = "Proxy Aim Drag"      // THÊM
+    case location = "Định Vị"            // THÊM
+    case cacheRes = "Cache Res"          // THÊM
 
     var id: String {
         rawValue
@@ -143,6 +144,24 @@ enum LocalPatchDefinitions {
             feature: .magicV4,
             game: .freeFireMax,
             resourceName: "Magic V4 FFMAX",
+            fileExtension: "3105"
+        ),
+
+        // MARK: Cache Res - Dùng file có sẵn
+
+        LocalPatchDefinition(
+            id: "ffth.cacheRes",
+            feature: .cacheRes,
+            game: .freeFire,
+            resourceName: "Aim Body FFTH",
+            fileExtension: "3105"
+        ),
+
+        LocalPatchDefinition(
+            id: "ffmax.cacheRes",
+            feature: .cacheRes,
+            game: .freeFireMax,
+            resourceName: "Aim Body FFMAX",
             fileExtension: "3105"
         )
     ]
