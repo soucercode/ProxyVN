@@ -1,63 +1,33 @@
 import Foundation
 
-enum LocalGameVariant: String, CaseIterable, Identifiable {
-    case freeFire = "com.dts.freefireth"
-    case freeFireMax = "com.dts.freefiremax"
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .freeFire: return "Free Fire"
-        case .freeFireMax: return "Free Fire Max"
+/// Resolves patch resources that are bundled with this app.
+/// This loader only inspects the app bundle; it does not access another app's container or modify another process.
+enum PatchAssetLoader {
+    static func url(for definition: LocalPatchDefinition, bundle: Bundle = .main) -> URL? {
+        if let url = bundle.url(forResource: definition.resourceName, withExtension: "3105") {
+            return url
         }
+
+        // Also support projects that keep the resources under Patches/ after packaging.
+        if let patchesURL = bundle.url(forResource: "Patches", withExtension: nil) {
+            let candidate = patchesURL.appendingPathComponent(definition.resourceName + ".3105")
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        return nil
     }
 
-    var iconAssetName: String {
-        switch self {
-        case .freeFire: return "FreeFire"
-        case .freeFireMax: return "FreeFireMax"
-        }
+    static func exists(for definition: LocalPatchDefinition, bundle: Bundle = .main) -> Bool {
+        url(for: definition, bundle: bundle) != nil
     }
-}
 
-enum LocalPatchFeature: String, CaseIterable, Identifiable {
-    case aimBody = "Proxy Aim Body"
-    case aimNeckV1 = "Proxy Aim Neck V1"
-    case aimNeckV2 = "Proxy Aim Neck V2"
-    case magicV4 = "Magic V4"
-    case aimDrag = "Proxy Aim Drag"
-    case location = "Định Vị"
-    case cacheRes = "Cache Res"  // THÊM DÒNG NÀY
-    var id: String { rawValue }
-}
-
-struct LocalPatchDefinition: Identifiable {
-    let id: String
-    let feature: LocalPatchFeature
-    let game: LocalGameVariant
-    let resourceName: String
-}
-
-enum LocalPatchDefinitions {
-    static let all: [LocalPatchDefinition] = [
-        // Free Fire
-        .init(id: "ffth.body", feature: .aimBody, game: .freeFire, resourceName: "Aim Body FFTH"),
-        .init(id: "ffth.v1", feature: .aimNeckV1, game: .freeFire, resourceName: "Aim Neck V1 FFTH"),
-        .init(id: "ffth.v2", feature: .aimNeckV2, game: .freeFire, resourceName: "Aim Neck V2 FFTH"),
-        .init(id: "ffth.magic", feature: .magicV4, game: .freeFire, resourceName: "Magic V4 FFTH"),
-        
-        // Free Fire Max
-        .init(id: "ffmax.body", feature: .aimBody, game: .freeFireMax, resourceName: "Aim Body FFMAX"),
-        .init(id: "ffmax.v1", feature: .aimNeckV1, game: .freeFireMax, resourceName: "Aim Neck V1 FFMAX"),
-        .init(id: "ffmax.v2", feature: .aimNeckV2, game: .freeFireMax, resourceName: "Aim Neck V2 FFMAX"),
-        .init(id: "ffmax.magic", feature: .magicV4, game: .freeFireMax, resourceName: "Magic V4 FFMAX"),
-        
-        // Cache Res - THÊM 2 DÒNG NÀY
-        .init(id: "ffth.cacheRes", feature: .cacheRes, game: .freeFire, resourceName: "Aim Body FFTH"),
-        .init(id: "ffmax.cacheRes", feature: .cacheRes, game: .freeFireMax, resourceName: "Aim Body FFMAX"),
-    ]
-
-    static func definition(for feature: LocalPatchFeature, game: LocalGameVariant) -> LocalPatchDefinition? {
-        all.first { $0.feature == feature && $0.game == game }
+    static func availableFeatures(for game: LocalGameVariant, bundle: Bundle = .main) -> Set<LocalPatchFeature> {
+        Set(LocalPatchFeature.allCases.filter { feature in
+            guard let definition = LocalPatchDefinitions.definition(for: feature, game: game) else {
+                return false
+            }
+            return exists(for: definition, bundle: bundle)
+        })
     }
 }
