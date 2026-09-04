@@ -302,7 +302,7 @@ struct GamePatchesView: View {
         }
     }
 
-    // MARK: - Icon mapping (ĐÃ UPDATE)
+    // MARK: - Icon mapping
     private func iconName(for definition: LocalPatchDefinition) -> String {
         switch definition.feature {
         case .aimBody, .aimNeckV1, .aimNeckV2, .magicV4, .aimDrag:
