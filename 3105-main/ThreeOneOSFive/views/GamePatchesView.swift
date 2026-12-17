@@ -1,0 +1,585 @@
+import SwiftUI
+import UIKit
+
+/// Danh sách patch của Free Fire VN.
+///
+/// Quy tắc nghiệp vụ:
+/// - Có đúng 3 chức năng: `FFVN BODY`, `FFVN ANTENA`, `FFVN NECK` (file `.3105`).
+/// - Cả 3 patch cùng ghi vào **một** file asset trong container game, nên mỗi thời điểm
+///   chỉ bật được 1 patch. Bật patch khác sẽ tự khôi phục patch đang bật trước đó.
+/// - Đường dẫn đích lấy từ chính file patch (`relativePath`), không hard-code trong app.
+struct GamePatchesView: View {
+    let game: RemoteGameSummary
+    @ObservedObject var store: PatchProjectStore
+
+    @State private var busyPatchID: String?
+    @State private var enabled: [String: Bool] = [:]
+    @State private var infos: [String: LocalPatchEngine.PatchInfo] = [:]
+    @State private var isLoading = true
+    @State private var toast: ToastMessage?
+
+    @State private var pendingDefinition: LocalPatchDefinition?
+    @State private var pendingValue = false
+    @State private var showConfirmAlert = false
+
+    @State private var passwordDefinition: LocalPatchDefinition?
+    @State private var passwordInput = ""
+
+    private var localGame: LocalGameVariant? {
+        LocalGameVariant(rawValue: game.bundleID)
+    }
+
+    private var patchesForGame: [LocalPatchDefinition] {
+        guard let localGame else { return [] }
+        return LocalPatchDefinitions.definitions(for: localGame)
+    }
+
+    private var isBusy: Bool {
+        busyPatchID != nil
+    }
+
+    var body: some View {
+        ZStack {
+            TechBackground()
+
+            ScrollView {
+                VStack(spacing: 16) {
+                    header
+                    rulesBanner
+                    menuCard
+                    footerNote
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 28)
+            }
+            .refreshable { await reload() }
+        }
+        .navigationTitle(localGame?.displayName ?? game.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toast($toast)
+        .task { await reload() }
+        .alert("Xác nhận áp dụng patch", isPresented: $showConfirmAlert) {
+            Button("Hủy", role: .cancel) { pendingDefinition = nil }
+            Button(pendingValue ? "Áp dụng" : "Khôi phục") {
+                if let definition = pendingDefinition {
+                    setPatch(definition, pendingValue)
+                }
+                pendingDefinition = nil
+            }
+        } message: {
+            if let definition = pendingDefinition {
+                Text(
+                    pendingValue
+                        ? "Bật \(definition.displayName)?\nPatch sẽ được ghi vào:\n\(targetPathText(for: definition))\n\nLưu ý: mỗi lần chỉ bật được 1 patch."
+                        : "Tắt \(definition.displayName) và khôi phục file gốc?"
+                )
+            } else {
+                Text("")
+            }
+        }
+        .alert("Patch có mật khẩu", isPresented: passwordAlertBinding) {
+            SecureField("Mật khẩu", text: $passwordInput)
+            Button("Hủy", role: .cancel) { clearPasswordPrompt() }
+            Button("Áp dụng") { submitPassword() }
+        } message: {
+            Text("Nhập mật khẩu của \(passwordDefinition?.fileName ?? "file patch") để áp dụng.")
+        }
+    }
+
+    // MARK: - Header
+
+    private var header: some View {
+        VStack(spacing: 10) {
+            gameIconView
+                .frame(width: 100, height: 100)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .shadow(color: AppTheme.techGlow.opacity(0.25), radius: 18, y: 8)
+
+            Text(localGame?.displayName ?? game.name)
+                .font(.system(size: 34, weight: .bold))
+                .foregroundStyle(.white)
+
+            Text(game.bundleID)
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.55))
+
+            Button { openGame() } label: {
+                Label("MỞ GAME", systemImage: "play.fill")
+                    .font(.headline.weight(.bold))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 56)
+                    .background(
+                        LinearGradient(
+                            colors: [Color(red: 0.55, green: 0.32, blue: 1.0), AppTheme.techGlow],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ),
+                        in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    )
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder
+    private var gameIconView: some View {
+        if let localGame {
+            Image(localGame.iconAssetName)
+                .resizable()
+                .scaledToFit()
+                .padding(2)
+                .background(
+                    Color.black.opacity(0.25),
+                    in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+                )
+        } else {
+            Image(systemName: "gamecontroller.fill")
+                .resizable()
+                .scaledToFit()
+                .padding(24)
+                .foregroundStyle(.white)
+                .background(
+                    AppTheme.techCardFill,
+                    in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+                )
+        }
+    }
+
+    // MARK: - Banners
+
+    private var rulesBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(AppTheme.rowColor(0))
+
+            Text("Cả 3 patch cùng ghi vào 1 file asset — mỗi lần chỉ bật được 1 patch.")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.72))
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(
+            AppTheme.rowColor(0).opacity(0.10),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(AppTheme.rowColor(0).opacity(0.28), lineWidth: 1)
+        )
+    }
+
+    private var footerNote: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Đường dẫn đích đọc trực tiếp từ file patch", systemImage: "doc.text.magnifyingglass")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.62))
+
+            Text("Bật patch = ghi nội dung trong file .3105 vào đúng đường dẫn đó trong container của Free Fire VN. Tắt patch sẽ khôi phục bản gốc đã sao lưu.")
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.38))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
+    }
+
+    // MARK: - Patch list
+
+    private var menuCard: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Label("Patches", systemImage: "shippingbox.fill")
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(AppTheme.techGlow)
+
+                Spacer()
+
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(AppTheme.techGlow)
+                } else {
+                    Text("\(infos.count)/\(patchesForGame.count) FILE")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+
+                Button {
+                    Task { await reload() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(AppTheme.techGlow)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            AppTheme.techGlow.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(isLoading || isBusy)
+            }
+            .padding(.horizontal, 6)
+
+            if patchesForGame.isEmpty {
+                emptyRow
+            } else {
+                ForEach(Array(patchesForGame.enumerated()), id: \.element.id) { index, definition in
+                    patchRow(definition, index: index)
+                }
+            }
+        }
+        .padding(12)
+        .techCard()
+    }
+
+    private var emptyRow: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "shippingbox")
+                .font(.system(size: 26))
+                .foregroundStyle(.white.opacity(0.35))
+            Text("Không có file patch cho game này")
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.55))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 26)
+    }
+
+    private func patchRow(_ definition: LocalPatchDefinition, index: Int) -> some View {
+        let info = infos[definition.id]
+        let available = info != nil
+        let rowBusy = busyPatchID == definition.id
+        let isOn = enabled[definition.id] ?? false
+        let accent = AppTheme.rowColor(index)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(accent.opacity(0.16))
+                    Image(systemName: definition.iconName)
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
+                .frame(width: 46, height: 46)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(definition.displayName)
+                        .font(.headline)
+                        .foregroundStyle(.white)
+
+                    Text(definition.summary)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.5))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                if rowBusy {
+                    ProgressView()
+                        .controlSize(.regular)
+                        .tint(accent)
+                        .frame(width: 44, height: 32)
+                } else {
+                    Toggle("", isOn: Binding(
+                        get: { isOn },
+                        set: { newValue in requestToggle(definition, newValue) }
+                    ))
+                    .labelsHidden()
+                    .tint(accent)
+                    .disabled(!available || isBusy)
+                    .opacity(available ? 1 : 0.35)
+                }
+            }
+
+            HStack(spacing: 8) {
+                statusPill(
+                    text: statusText(for: definition, info: info, isOn: isOn),
+                    color: statusColor(for: info, isOn: isOn)
+                )
+
+                if let info {
+                    Text(sizeText(info.sizeBytes))
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.4))
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            if let info, !info.targetPath.isEmpty {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.turn.down.right")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.28))
+                    Text(info.targetPath)
+                        .font(.system(size: 9.5, weight: .regular, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.38))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+        }
+        .padding(14)
+        .background(
+            (isOn ? accent.opacity(0.10) : Color.white.opacity(0.035)),
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(
+                    isOn ? accent.opacity(0.55) : Color.white.opacity(0.07),
+                    lineWidth: 1
+                )
+        )
+        .animation(.easeOut(duration: 0.18), value: isOn)
+    }
+
+    private func statusPill(text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .bold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(color.opacity(0.16), in: Capsule())
+            .foregroundStyle(color)
+    }
+
+    private func statusText(
+        for definition: LocalPatchDefinition,
+        info: LocalPatchEngine.PatchInfo?,
+        isOn: Bool
+    ) -> String {
+        guard let info else {
+            return isLoading ? "ĐANG ĐỌC…" : "THIẾU FILE .\(definition.fileExtension)"
+        }
+        if !info.isReadable {
+            return info.isPasswordProtected ? "CẦN MẬT KHẨU" : "FILE LỖI"
+        }
+        return isOn ? "ĐÃ BẬT" : "CHƯA BẬT"
+    }
+
+    private func statusColor(
+        for info: LocalPatchEngine.PatchInfo?,
+        isOn: Bool
+    ) -> Color {
+        guard let info else {
+            return isLoading ? Color.white.opacity(0.45) : AppTheme.rowColor(0)
+        }
+        if !info.isReadable {
+            return AppTheme.rowColor(0)
+        }
+        return isOn ? AppTheme.rowColor(4) : Color.white.opacity(0.45)
+    }
+
+    private func sizeText(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useKB]
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: bytes)
+    }
+
+    private func targetPathText(for definition: LocalPatchDefinition) -> String {
+        guard let info = infos[definition.id], !info.targetPath.isEmpty else {
+            return "đường dẫn lưu trong file patch"
+        }
+        return info.targetPath
+    }
+
+    // MARK: - Loading
+
+    @MainActor
+    private func reload() async {
+        isLoading = true
+
+        PatchAssetLoader.invalidateCache()
+        LocalPatchEngine.invalidateInfoCache()
+
+        let definitions = patchesForGame
+        var loadedInfos: [String: LocalPatchEngine.PatchInfo] = [:]
+
+        for definition in definitions {
+            if let info = try? await Self.loadInfo(definition) {
+                loadedInfos[definition.id] = info
+            }
+        }
+
+        var states: [String: Bool] = [:]
+        for definition in definitions {
+            states[definition.id] = Self.isPatchActive(definition)
+        }
+
+        infos = loadedInfos
+        enabled = states
+        isLoading = false
+    }
+
+    nonisolated private static func loadInfo(
+        _ definition: LocalPatchDefinition
+    ) async throws -> LocalPatchEngine.PatchInfo {
+        try await Task.detached(priority: .userInitiated) {
+            try LocalPatchEngine.info(for: definition)
+        }.value
+    }
+
+    nonisolated private static func applyPatch(
+        _ definition: LocalPatchDefinition,
+        password: String?
+    ) async throws -> PatchApplyReport {
+        try await Task.detached(priority: .userInitiated) {
+            try LocalPatchEngine.apply(definition, password: password)
+        }.value
+    }
+
+    nonisolated private static func restorePatch(
+        _ definition: LocalPatchDefinition
+    ) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            try LocalPatchEngine.restore(definition)
+        }.value
+    }
+
+    // MARK: - Toggle
+
+    private func requestToggle(_ definition: LocalPatchDefinition, _ value: Bool) {
+        guard !isBusy else { return }
+        guard let info = infos[definition.id] else {
+            toast = ToastMessage(text: "Không tìm thấy \(definition.fileName)")
+            return
+        }
+        guard info.isReadable || info.isPasswordProtected else {
+            toast = ToastMessage(text: "File \(definition.fileName) bị lỗi hoặc sai định dạng")
+            return
+        }
+
+        if value, info.isPasswordProtected,
+           PatchPasswordStore.load(for: definition.id) == nil {
+            passwordInput = ""
+            passwordDefinition = definition
+            return
+        }
+
+        pendingDefinition = definition
+        pendingValue = value
+        showConfirmAlert = true
+    }
+
+    private var passwordAlertBinding: Binding<Bool> {
+        Binding(
+            get: { passwordDefinition != nil },
+            set: { isPresented in
+                if !isPresented {
+                    clearPasswordPrompt()
+                }
+            }
+        )
+    }
+
+    private func submitPassword() {
+        guard let definition = passwordDefinition else { return }
+        let password = passwordInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        clearPasswordPrompt()
+        guard !password.isEmpty else {
+            toast = ToastMessage(text: "Mật khẩu không được để trống")
+            return
+        }
+        PatchPasswordStore.save(password, for: definition.id)
+        setPatch(definition, true)
+    }
+
+    private func clearPasswordPrompt() {
+        passwordInput = ""
+        passwordDefinition = nil
+    }
+
+    @MainActor
+    private func setPatch(_ definition: LocalPatchDefinition, _ value: Bool) {
+        guard !isBusy else { return }
+        busyPatchID = definition.id
+
+        let password = PatchPasswordStore.load(for: definition.id)
+
+        Task {
+            var message = "Không thể xử lý \(definition.fileName)"
+
+            do {
+                if value {
+                    let report = try await Self.applyPatch(definition, password: password)
+                    message = "\(definition.displayName) • Đã ghi \(report.byteCount) byte • SHA-256 khớp ✓"
+                } else {
+                    try await Self.restorePatch(definition)
+                    message = "\(definition.displayName) • Đã khôi phục"
+                }
+            } catch let patchError as PatchPackageError {
+                message = Self.describe(
+                    patchError,
+                    definition: definition,
+                    bundleID: game.bundleID
+                )
+                if patchError == .invalidPasswordOrCorruptedPackage {
+                    PatchPasswordStore.delete(for: definition.id)
+                }
+            } catch {
+                message = "Không thể xử lý \(definition.fileName)"
+            }
+
+            refreshStates()
+            busyPatchID = nil
+            toast = ToastMessage(text: message)
+        }
+    }
+
+    @MainActor
+    private func refreshStates() {
+        for definition in patchesForGame {
+            enabled[definition.id] = Self.isPatchActive(definition)
+        }
+    }
+
+    /// Trạng thái thật của patch: có receipt (đã ghi + có backup) hoặc file trong game
+    /// đang trùng đúng nội dung replacement (app từng bị cài lại nhưng patch vẫn còn).
+    nonisolated private static func isPatchActive(_ definition: LocalPatchDefinition) -> Bool {
+        LocalPatchEngine.isApplied(definition)
+            || LocalPatchEngine.contentMatchesReplacement(definition)
+    }
+
+    private static func describe(
+        _ error: PatchPackageError,
+        definition: LocalPatchDefinition,
+        bundleID: String
+    ) -> String {
+        switch error {
+        case .targetAppUnavailable:
+            return "Không mở được \(bundleID) — kiểm tra game đã cài"
+        case .invalidPasswordOrCorruptedPackage:
+            return "File \(definition.fileName) cần mật khẩu hoặc bị hỏng"
+        case .unsupportedVersion:
+            return "File \(definition.fileName) dùng định dạng patch mới hơn app"
+        case .restoreFailed:
+            return "Không có bản sao để khôi phục \(definition.displayName)"
+        case .unsafeTargetPath, .symbolicLinkUnsupported:
+            return "Đường dẫn trong patch không an toàn"
+        case .sizeLimitExceeded:
+            return "File patch vượt giới hạn kích thước"
+        default:
+            return "Không áp dụng được \(definition.displayName)"
+        }
+    }
+
+    // MARK: - Open game
+
+    private func openGame() {
+        guard let localGame else { return }
+        guard let url = URL(string: "\(localGame.urlScheme)://") else { return }
+        UIApplication.shared.open(url)
+    }
+}
