@@ -1226,16 +1226,23 @@ struct GameDemoView: View {
         .contentShape(Rectangle())
     }
 
-    private func handleFeature(_ feature: DemoFeature, index: Int, value: Bool) {
+       private func handleFeature(_ feature: DemoFeature, index: Int, value: Bool) {
         guard busyIndex == nil else { return }
 
-        guard let definition = feature.definition(for: bundleID),
-              PatchAssetLoader.exists(for: definition) else {
+        guard let definition = feature.definition(for: bundleID) else {
+            enabled.remove(index)
+            failedIndices.insert(index)
+            state.showToast("Thiếu file patch của \(feature.name)")
+            return
+        }
+
+        guard PatchAssetLoader.exists(for: definition) else {
             enabled.remove(index)
             failedIndices.insert(index)
             state.showToast("Thiếu file patch của \(definition.displayName)")
             return
         }
+
 
         if value, let summary = try? LocalPatchEngine.summary(for: definition),
            summary.isPasswordProtected,
