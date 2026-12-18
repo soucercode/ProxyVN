@@ -55,7 +55,57 @@ struct GamePatchesView: View {
         busyPatchID != nil
     }
 
-    var body: some View {
+        var body: some View {
+        mainContent
+            .navigationTitle(localGame?.displayName ?? game.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toast($toast)
+            .task {
+                PatchImportStore.scanUserFolders()
+                await reload()
+            }
+            .alert("Xác nhận áp dụng patch", isPresented: $showConfirmAlert) {
+                Button("Hủy", role: .cancel) { pendingDefinition = nil }
+                Button(pendingValue ? "Áp dụng" : "Khôi phục") {
+                    if let definition = pendingDefinition {
+                        setPatch(definition, pendingValue)
+                    }
+                    pendingDefinition = nil
+                }
+            } message: {
+                confirmAlertMessage
+            }
+            .alert("Patch có mật khẩu", isPresented: passwordAlertBinding) {
+                SecureField("Mật khẩu", text: $passwordInput)
+                Button("Hủy", role: .cancel) { clearPasswordPrompt() }
+                Button("Áp dụng") { submitPassword() }
+            } message: {
+                Text("Nhập mật khẩu của \(passwordDefinition?.fileName ?? "file patch") để áp dụng.")
+            }
+            .fileImporter(
+                isPresented: $showImporter,
+                allowedContentTypes: Self.patchContentTypes,
+                allowsMultipleSelection: true
+            ) { importResult in
+                handleImportSelection(importResult)
+            }
+            .sheet(item: $result) { item in
+                PatchResultSheet(info: item)
+            }
+            .overlay {
+                if isImporting {
+                    importingOverlay
+                }
+            }
+            .alert("Xoá file đã nhập?", isPresented: removeAlertBinding) {
+                Button("Huỷ", role: .cancel) { removeTarget = nil }
+                Button("Xoá", role: .destructive) { confirmRemove() }
+            } message: {
+                removeAlertMessage
+            }
+    }
+
+    private var mainContent: some View {
         ZStack {
             TechBackground()
 
@@ -71,65 +121,30 @@ struct GamePatchesView: View {
             }
             .refreshable { await reload() }
         }
-        .navigationTitle(localGame?.displayName ?? game.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toast($toast)
-        .task {
-            PatchImportStore.scanUserFolders()
-            await reload()
-        }
-        .alert("Xác nhận áp dụng patch", isPresented: $showConfirmAlert) {
-            Button("Hủy", role: .cancel) { pendingDefinition = nil }
-            Button(pendingValue ? "Áp dụng" : "Khôi phục") {
-                if let definition = pendingDefinition {
-                    setPatch(definition, pendingValue)
-                }
-                pendingDefinition = nil
-            }
-        } message: {
-            if let definition = pendingDefinition {
-                Text(
-                    pendingValue
-                        ? "Bật \(definition.displayName)?\nPatch sẽ được ghi vào:\n\(targetPathText(for: definition))\n\nLưu ý: mỗi lần chỉ bật được 1 patch."
-                        : "Tắt \(definition.displayName) và khôi phục file gốc?"
-                )
-            } else {
-                Text("")
-            }
-        }
-        .alert("Patch có mật khẩu", isPresented: passwordAlertBinding) {
-            SecureField("Mật khẩu", text: $passwordInput)
-            Button("Hủy", role: .cancel) { clearPasswordPrompt() }
-            Button("Áp dụng") { submitPassword() }
-        } message: {
-            Text("Nhập mật khẩu của \(passwordDefinition?.fileName ?? "file patch") để áp dụng.")
-        }
-        .fileImporter(
-            isPresented: $showImporter,
-            allowedContentTypes: Self.patchContentTypes,
-            allowsMultipleSelection: true
-        ) { importResult in
-            handleImportSelection(importResult)
-        }
-        .sheet(item: $result) { item in
-            PatchResultSheet(result: item)
-        }
-        .overlay {
-            if isImporting {
-                importingOverlay
-            }
-        }
-        .alert("Xoá file đã nhập?", isPresented: removeAlertBinding) {
-            Button("Huỷ", role: .cancel) { removeTarget = nil }
-            Button("Xoá", role: .destructive) { confirmRemove() }
-        } message: {
-            if let feature = removeTarget {
-                Text("App sẽ quên file \(feature.sourceFileName) đã nhập. File trong máy bạn không bị xoá.")
-            } else {
-                Text("")
-            }
+    }
+
+    @ViewBuilder
+    private var confirmAlertMessage: some View {
+        if let definition = pendingDefinition {
+            Text(
+                pendingValue
+                    ? "Bật \(definition.displayName)?\nPatch sẽ được ghi vào:\n\(targetPathText(for: definition))\n\nLưu ý: mỗi lần chỉ bật được 1 patch."
+                    : "Tắt \(definition.displayName) và khôi phục file gốc?"
+            )
+        } else {
+            Text("")
         }
     }
+
+    @ViewBuilder
+    private var removeAlertMessage: some View {
+        if let feature = removeTarget {
+            Text("App sẽ quên file \(feature.sourceFileName) đã nhập. File trong máy bạn không bị xoá.")
+        } else {
+            Text("")
+        }
+    }
+
 
     // MARK: - Header
 
