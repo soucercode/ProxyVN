@@ -38,7 +38,7 @@ struct GamePatchesView: View {
     @State private var showImporter = false
     @State private var isImporting = false
     /// Bảng kết quả sau khi ghi patch (thành công / thất bại).
-    @State private var result: PatchApplyResult?
+    @State private var result: PatchResultInfo?
     /// Chức năng đang chờ xác nhận xoá file đã nhập.
     @State private var removeTarget: LocalPatchFeature?
 
