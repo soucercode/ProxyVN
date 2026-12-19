@@ -2844,7 +2844,7 @@ struct ExperimentalModeToggle: View {
                 set: { newValue in
                     enabled = newValue
                     ExperimentalMode.set(newValue)
-                    KernelExploit.log("experimental: \(newValue ? "BẬT" : "TẮT")")
+                    log("experimental: \(newValue ? "BẬT" : "TẮT")")
                 }
             )) {
                 Text("Thử nghiệm trên bản iOS chưa xác minh")
