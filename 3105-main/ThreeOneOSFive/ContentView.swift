@@ -39,19 +39,28 @@ final class ProxyDemoState: ObservableObject {
         return String(value.prefix(min(6, value.count))) + "••••" + String(value.suffix(min(4, value.count)))
     }
 
+    private static let isoFormatterFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private static let isoFormatterStandard: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    private static func parseISODate(_ raw: String) -> Date? {
+        let value = raw.replacingOccurrences(of: "Z", with: "+00:00")
+        return isoFormatterFractional.date(from: value) ?? isoFormatterStandard.date(from: value)
+    }
+
     var isLicenseExpired: Bool {
         guard let expiresAt = licenseExpiryText, !expiresAt.isEmpty, expiresAt != "Vĩnh viễn" else {
             return false
         }
-        let value = expiresAt.replacingOccurrences(of: "Z", with: "+00:00")
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        var date = formatter.date(from: value)
-        if date == nil {
-            formatter.formatOptions = [.withInternetDateTime]
-            date = formatter.date(from: value)
-        }
-        guard let date else { return false }
+        guard let date = Self.parseISODate(expiresAt) else { return false }
         return date <= Date()
     }
 
@@ -64,17 +73,7 @@ final class ProxyDemoState: ObservableObject {
             return "Vĩnh viễn"
         }
 
-        let value = expiresAt.replacingOccurrences(of: "Z", with: "+00:00")
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        var date = formatter.date(from: value)
-
-        if date == nil {
-            formatter.formatOptions = [.withInternetDateTime]
-            date = formatter.date(from: value)
-        }
-
-        guard let date else { return expiresAt }
+        guard let date = Self.parseISODate(expiresAt) else { return expiresAt }
 
         let seconds = max(0, Int(date.timeIntervalSinceNow))
         if seconds == 0 { return "Hết hạn" }
@@ -982,7 +981,6 @@ struct ProxyShopHomeView: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(Color.orange.opacity(0.38), lineWidth: 1.1)
         )
-        .shadow(color: .orange.opacity(0.08), radius: 14)
     }
 
     private var contactIconsRow: some View {
@@ -1129,6 +1127,7 @@ struct AntibandHomeCard: View {
     @State private var isFailed = false
     @State private var isSyncing = false
     @State private var cachedLocally = false
+    @State private var isOutdated = false
     @State private var serverMeta: RemotePatchMeta?
     @State private var resultSheet: PatchResultInfo?
     @State private var showPasswordAlert = false
@@ -1147,9 +1146,7 @@ struct AntibandHomeCard: View {
     }
 
     private var needsUpdate: Bool {
-        cachedLocally
-            && availableOnServer
-            && !RemotePatchStore.isUpToDate(.antiband, expectedSHA256: serverMeta?.sha256)
+        cachedLocally && availableOnServer && isOutdated
     }
 
     private var canToggle: Bool {
@@ -1301,7 +1298,6 @@ struct AntibandHomeCard: View {
                     lineWidth: 1.15
                 )
         )
-        .shadow(color: (isOn ? Color.green : accent).opacity(0.10), radius: 14)
         .task {
             await syncState()
         }
@@ -1380,6 +1376,7 @@ struct AntibandHomeCard: View {
                         )
                         isDownloading = false
                         cachedLocally = true
+                        isOutdated = false
                     }
 
                     if let summary = try? LocalPatchEngine.summary(for: definition),
@@ -1410,7 +1407,7 @@ struct AntibandHomeCard: View {
                         lines: []
                     )
                 }
-                await syncState()
+                await syncState(deepContentScan: false)
             } catch let remoteError as RemotePatchError {
                 isOn = false
                 isFailed = true
@@ -1446,12 +1443,12 @@ struct AntibandHomeCard: View {
     }
 
     @MainActor
-    private func syncState() async {
+    private func syncState(deepContentScan: Bool = true) async {
         guard let definition else { return }
         isSyncing = true
         defer { isSyncing = false }
 
-        let local = await Self.inspectLocal(definition)
+        let local = await Self.inspectLocal(definition, deepContentScan: deepContentScan)
         cachedLocally = local.exists
         isOn = local.applied
         if local.applied {
@@ -1464,18 +1461,24 @@ struct AntibandHomeCard: View {
                 deviceID: state.deviceID,
                 token: state.currentLicenseToken
             ) {
-                serverMeta = manifest[definition.feature.importKey]
+                let meta = manifest[definition.feature.importKey]
+                serverMeta = meta
+                isOutdated = await Task.detached(priority: .userInitiated) {
+                    guard let meta, meta.available else { return false }
+                    return !RemotePatchStore.isUpToDate(.antiband, expectedSHA256: meta.sha256)
+                }.value
             }
         }
     }
 
     nonisolated private static func inspectLocal(
-        _ definition: LocalPatchDefinition
+        _ definition: LocalPatchDefinition,
+        deepContentScan: Bool
     ) async -> (exists: Bool, applied: Bool) {
         await Task.detached(priority: .userInitiated) {
             let exists = PatchAssetLoader.exists(for: definition)
             let applied = LocalPatchEngine.isApplied(definition)
-                || LocalPatchEngine.contentMatchesReplacement(definition)
+                || (deepContentScan && exists && LocalPatchEngine.contentMatchesReplacement(definition))
             return (exists, applied)
         }.value
     }
@@ -1707,6 +1710,7 @@ struct GameDemoView: View {
     @State private var enabledIDs = Set<String>()
     @State private var failedIDs = Set<String>()
     @State private var availableIDs = Set<String>()
+    @State private var outdatedIDs = Set<String>()
     @State private var serverManifest: [String: RemotePatchMeta] = [:]
     @State private var isSyncing = false
     @State private var isDownloadingAll = false
@@ -1858,9 +1862,8 @@ struct GameDemoView: View {
 
     private var missingOrOutdatedCount: Int {
         displayedDefinitions.filter { def in
-            let meta = serverManifest[def.feature.importKey]
-            guard meta?.available == true else { return false }
-            return !RemotePatchStore.isUpToDate(def.feature, expectedSHA256: meta?.sha256)
+            guard serverManifest[def.feature.importKey]?.available == true else { return false }
+            return !availableIDs.contains(def.id) || outdatedIDs.contains(def.id)
         }.count
     }
 
@@ -2009,7 +2012,11 @@ struct GameDemoView: View {
     }
 
     private func definitionList(_ definitions: [LocalPatchDefinition]) -> some View {
-        VStack(spacing: 10) {
+        LazyVStack(spacing: 10) {
+            if selectedTab == 2 {
+                ModFFVNBrandCard()
+            }
+
             ForEach(Array(definitions.enumerated()), id: \.element.id) { index, definition in
                 definitionRow(definition, colorIndex: index)
             }
@@ -2038,12 +2045,10 @@ struct GameDemoView: View {
         let isFailed = failedIDs.contains(definition.id)
         let isDownloading = downloadingPatchID == definition.id
         let isRowBusy = busyPatchID == definition.id || isDownloading
-        let cachedLocally = availableIDs.contains(definition.id) || PatchAssetLoader.exists(for: definition)
+        let cachedLocally = availableIDs.contains(definition.id)
         let serverMeta = serverManifest[definition.feature.importKey]
         let availableOnServer = serverMeta?.available ?? false
-        let needsUpdate = cachedLocally
-            && (serverMeta?.available == true)
-            && !RemotePatchStore.isUpToDate(definition.feature, expectedSHA256: serverMeta?.sha256)
+        let needsUpdate = cachedLocally && outdatedIDs.contains(definition.id)
         let canToggle = busyPatchID == nil && !isDownloadingAll && (cachedLocally || availableOnServer || serverManifest.isEmpty || isOn)
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -2128,9 +2133,7 @@ struct GameDemoView: View {
             }
 
             if let preview = definition.previewImageName {
-                Image(preview)
-                    .resizable()
-                    .scaledToFit()
+                FastModPreviewImage(assetName: preview)
                     .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(
@@ -2250,6 +2253,7 @@ struct GameDemoView: View {
                         )
                         downloadingPatchID = nil
                         availableIDs.insert(definition.id)
+                        outdatedIDs.remove(definition.id)
                     }
 
                     if let summary = try? LocalPatchEngine.summary(for: definition),
@@ -2280,7 +2284,7 @@ struct GameDemoView: View {
                         lines: []
                     )
                 }
-                await syncAllStates()
+                await syncAllStates(deepContentScan: false)
             } catch let remoteError as RemotePatchError {
                 enabledIDs.remove(definition.id)
                 failedIDs.insert(definition.id)
@@ -2383,12 +2387,12 @@ struct GameDemoView: View {
     }
 
     @MainActor
-    private func syncAllStates() async {
+    private func syncAllStates(deepContentScan: Bool = true) async {
         isSyncing = true
         defer { isSyncing = false }
 
         let definitions = allDefinitions
-        let snapshot = await Self.inspectDefinitions(definitions)
+        let snapshot = await Self.inspectDefinitions(definitions, deepContentScan: deepContentScan)
         availableIDs = snapshot.available
         enabledIDs = snapshot.enabled
         for id in snapshot.enabled {
@@ -2402,12 +2406,23 @@ struct GameDemoView: View {
                 token: state.currentLicenseToken
             ) {
                 serverManifest = manifest
+                outdatedIDs = await Task.detached(priority: .userInitiated) {
+                    var stale = Set<String>()
+                    for def in definitions {
+                        guard let meta = manifest[def.feature.importKey], meta.available else { continue }
+                        if !RemotePatchStore.isUpToDate(def.feature, expectedSHA256: meta.sha256) {
+                            stale.insert(def.id)
+                        }
+                    }
+                    return stale
+                }.value
             }
         }
     }
 
     nonisolated private static func inspectDefinitions(
-        _ definitions: [LocalPatchDefinition]
+        _ definitions: [LocalPatchDefinition],
+        deepContentScan: Bool
     ) async -> (available: Set<String>, enabled: Set<String>) {
         await Task.detached(priority: .userInitiated) {
             PatchImportStore.scanUserFolders()
@@ -2417,12 +2432,13 @@ struct GameDemoView: View {
             var active = Set<String>()
 
             for definition in definitions {
-                if PatchAssetLoader.exists(for: definition) {
+                let existsLocally = PatchAssetLoader.exists(for: definition)
+                if existsLocally {
                     available.insert(definition.id)
                 }
-                let applied = LocalPatchEngine.isApplied(definition)
-                    || LocalPatchEngine.contentMatchesReplacement(definition)
-                if applied {
+                if LocalPatchEngine.isApplied(definition) {
+                    active.insert(definition.id)
+                } else if deepContentScan && existsLocally && LocalPatchEngine.contentMatchesReplacement(definition) {
                     active.insert(definition.id)
                 }
             }
@@ -2434,6 +2450,238 @@ struct GameDemoView: View {
         guard let localGame = LocalGameVariant(rawValue: bundleID),
               let url = URL(string: "\(localGame.urlScheme)://") else { return }
         UIApplication.shared.open(url)
+    }
+}
+
+// MARK: - Khung Thương hiệu Mod Free Fire (Tab Mod FFVN)
+
+private struct ModFFVNBrandCard: View {
+    private func openLink(_ urlString: String) {
+        guard let url = URL(string: urlString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 9) {
+                Image(systemName: "crown.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.yellow)
+                    .frame(width: 30, height: 30)
+                    .background(Color.yellow.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Thương hiệu Mod Free Fire")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                    Text("Inbox riêng để make ngay 1 bộ theo mong muốn..!")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.80))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    openLink("https://t.me/abcxzyh")
+                } label: {
+                    HStack(spacing: 8) {
+                        ModCompactTelegramIcon()
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Tele")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.68))
+                            Text("@abcxzyh")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(
+                        Color(red: 0.14, green: 0.62, blue: 0.90).opacity(0.16),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color(red: 0.22, green: 0.72, blue: 0.96).opacity(0.42), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Telegram @abcxzyh")
+
+                Button {
+                    openLink("https://zalo.me/0888230665")
+                } label: {
+                    HStack(spacing: 8) {
+                        ModCompactZaloIcon()
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Zalo")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.68))
+                            Text("0888230665")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(
+                        Color(red: 0.00, green: 0.44, blue: 0.96).opacity(0.18),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color(red: 0.05, green: 0.52, blue: 1.0).opacity(0.45), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Zalo 0888230665")
+            }
+        }
+        .padding(13)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color.green.opacity(0.11),
+                    Color.cyan.opacity(0.08)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.green.opacity(0.38), lineWidth: 1)
+        )
+    }
+}
+
+private struct ModCompactTelegramIcon: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.22, green: 0.72, blue: 0.96),
+                            Color(red: 0.11, green: 0.56, blue: 0.85)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            Image(systemName: "paperplane.fill")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(.white)
+                .offset(x: -0.8, y: 0.5)
+        }
+        .frame(width: 30, height: 30)
+    }
+}
+
+private struct ModCompactZaloIcon: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.05, green: 0.52, blue: 1.0),
+                            Color(red: 0.00, green: 0.36, blue: 0.90)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            ZStack(alignment: .bottomLeading) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(.white)
+                    .frame(width: 22, height: 18)
+                Circle()
+                    .fill(.white)
+                    .frame(width: 5, height: 5)
+                    .offset(x: 1, y: 1.5)
+                Text("Zalo")
+                    .font(.system(size: 8, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Color(red: 0.00, green: 0.41, blue: 0.96))
+                    .frame(width: 22, height: 18)
+            }
+        }
+        .frame(width: 30, height: 30)
+    }
+}
+
+// MARK: - Giải mã ảnh preview bất đồng bộ + Cache RAM (chống lag cuộn)
+
+private final class ModPreviewCache {
+    static let shared = ModPreviewCache()
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 24
+        c.totalCostLimit = 24 * 1024 * 1024
+        return c
+    }()
+
+    func image(for key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func store(_ image: UIImage, for key: String) {
+        let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+        cache.setObject(image, forKey: key as NSString, cost: max(1, cost))
+    }
+}
+
+private struct FastModPreviewImage: View {
+    let assetName: String
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let img = image {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Rectangle()
+                    .fill(Color.white.opacity(0.05))
+                    .aspectRatio(16 / 9, contentMode: .fit)
+            }
+        }
+        .task(id: assetName) {
+            if let cached = ModPreviewCache.shared.image(for: assetName) {
+                image = cached
+                return
+            }
+            let name = assetName
+            let decoded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                guard let raw = UIImage(named: name) else { return nil }
+                let width = raw.size.width
+                let height = raw.size.height
+                guard width > 0, height > 0 else { return raw }
+                let maxEdge: CGFloat = 960
+                let ratio = min(1.0, maxEdge / max(width, height))
+                let targetSize = CGSize(
+                    width: max(1, (width * ratio).rounded()),
+                    height: max(1, (height * ratio).rounded())
+                )
+                return raw.preparingThumbnail(of: targetSize) ?? raw
+            }.value
+            if let decoded = decoded {
+                ModPreviewCache.shared.store(decoded, for: name)
+                image = decoded
+            }
+        }
     }
 }
 
@@ -2571,6 +2819,7 @@ struct ProxyBackground: View {
                 endRadius: 520
             )
         }
+        .drawingGroup(opaque: true)
         .ignoresSafeArea()
     }
 }
@@ -2631,7 +2880,11 @@ struct ToastPill: View {
 }
 
 private struct ProxyCardModifier: ViewModifier {
-    func body(content: Content) -> some View { content.background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 20, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.13), lineWidth: 1)).shadow(color: .purple.opacity(0.08), radius: 18) }
+    func body(content: Content) -> some View {
+        content
+            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.13), lineWidth: 1))
+    }
 }
 
 extension View { func proxyCard() -> some View { modifier(ProxyCardModifier()) } }
