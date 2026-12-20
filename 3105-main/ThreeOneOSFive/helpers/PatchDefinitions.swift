@@ -70,16 +70,20 @@ enum PatchTargetGroup: String {
 ///   `Application Support/Patches/Imported/<key>.3105` và dùng luôn.
 enum LocalPatchFeature: String, CaseIterable, Identifiable {
     case dinhViThuong = "FFVN Định vị súng"
-    case dinhViDo = "FFVN Định vị súng - Đỏ -"
+    case dinhViDo = "FFVN Định vị súng ( Đỏ )"
     case dinhViMau = "FFVN Định vị màu"
     case aimDrag = "FFVN AIM DRAG"
     case body = "FFVN BODY"
-    case antena = "FFVN ANTENA - AIM LOCK - Cổ -"
+    case antena = "FFVN ANTENA - AIM LOCK ( Cổ )"
     case aimLockDau = "Aim Lock - Đầu -"
     case legitSmooth = "Legit Smooth - Aim -"
     case faceLock = "Face Lock - Aim -"
     case magicBullet = "FFVN Magic Bullet"
     case modAlok = "Mod Alok FFVN"
+    case modAlokV1 = "Mod Alok v1"
+    case modAlokV2 = "Mod Alok v2"
+    case modAlokV3 = "Mod Alok v3"
+    case modAlokV4 = "Mod Alok v4"
     case modIgnis = "Mod IGNIS FFVN"
     case antiband = "FFVN Antiband"
 
@@ -117,6 +121,14 @@ enum LocalPatchFeature: String, CaseIterable, Identifiable {
             return "Đạn xuyên (magic bullet)"
         case .modAlok:
             return "Mod nhân vật Alok FFVN (v3)"
+        case .modAlokV1:
+            return "Mod Alok thức tỉnh — Vest trắng FFVN"
+        case .modAlokV2:
+            return "Mod Alok v2 — AWM Hắc Ảnh Tinh Hà"
+        case .modAlokV3:
+            return "Mod Alok v3 — AWM Hắc Ảnh Tinh Hà (Full hiệu ứng)"
+        case .modAlokV4:
+            return "Mod Alok v4 — Áo đầu lâu & AWM Hắc Ảnh Tinh Hà"
         case .modIgnis:
             return "Mod nhân vật Ignis FFVN"
         case .antiband:
@@ -139,7 +151,7 @@ enum LocalPatchFeature: String, CaseIterable, Identifiable {
             return "faceid"
         case .magicBullet:
             return "bolt.fill"
-        case .modAlok, .modIgnis:
+        case .modAlok, .modAlokV1, .modAlokV2, .modAlokV3, .modAlokV4, .modIgnis:
             return "person.2.fill"
         case .antiband:
             return "checkmark.shield.fill"
@@ -157,6 +169,14 @@ enum LocalPatchFeature: String, CaseIterable, Identifiable {
             return "PatchDinhViMau"
         case .modAlok:
             return "ModAlokFFVN"
+        case .modAlokV1:
+            return "ModAlokV1FFVN"
+        case .modAlokV2:
+            return "ModAlokV2FFVN"
+        case .modAlokV3:
+            return "ModAlokV3FFVN"
+        case .modAlokV4:
+            return "ModAlokV4FFVN"
         case .modIgnis:
             return "ModIgnisFFVN"
         default:
@@ -164,10 +184,6 @@ enum LocalPatchFeature: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Bản 1.8: **cả 12 gói patch** nằm sẵn trong app (thư mục `Patches/`), giữ
-    /// nguyên tên gốc `FFVN ….3105` — không còn đổi tên `p1.dat`… nên mở app là
-    /// bật được ngay, không phải nhập file. Thuộc tính này giữ lại để code cũ
-    /// không phải sửa nhiều chỗ.
     var bundledResourceName: String? {
         nil
     }
@@ -197,6 +213,14 @@ enum LocalPatchFeature: String, CaseIterable, Identifiable {
             return "magic-bullet"
         case .modAlok:
             return "mod-alok-ffvn"
+        case .modAlokV1:
+            return "mod-alok-v1-ffvn"
+        case .modAlokV2:
+            return "mod-alok-v2-ffvn"
+        case .modAlokV3:
+            return "mod-alok-v3-ffvn"
+        case .modAlokV4:
+            return "mod-alok-v4-ffvn"
         case .modIgnis:
             return "mod-ignis-ffvn"
         case .antiband:
@@ -209,12 +233,12 @@ enum LocalPatchFeature: String, CaseIterable, Identifiable {
         "\(rawValue).3105"
     }
 
-    /// File đích mà patch này ghi vào (đọc từ chính file patch, đây chỉ là nhóm).
+    /// File đích mà patch này ghi vào.
     var targetGroup: PatchTargetGroup {
         switch self {
         case .dinhViThuong, .dinhViDo, .dinhViMau:
             return .shader
-        case .modAlok, .modIgnis:
+        case .modAlok, .modAlokV1, .modAlokV2, .modAlokV3, .modAlokV4, .modIgnis:
             return .mod
         case .antiband:
             return .antiband
@@ -223,7 +247,6 @@ enum LocalPatchFeature: String, CaseIterable, Identifiable {
         }
     }
 
-    /// File patch tương ứng có đang được đặt mật khẩu hay không (chỉ là gợi ý UI).
     var isUsuallyLocked: Bool {
         false
     }
