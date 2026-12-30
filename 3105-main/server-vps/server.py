@@ -76,8 +76,8 @@ PORT = int(os.environ.get("SHOPDHP_PORT", "5050"))
 # PowerShell:
 #   $env:SHOPDHP_ADMIN_USER="SHOPDHP"
 #   $env:SHOPDHP_ADMIN_PASS="MAT_KHAU_CUA_BAN"
-ADMIN_USER = os.environ.get("SHOPDHP_ADMIN_USER", "SHOPDHP")
-ADMIN_PASS = os.environ.get("SHOPDHP_ADMIN_PASS", "HongPhuc2011")
+ADMIN_USER = os.environ.get("SHOPDHP_ADMIN_USER", "admin")
+ADMIN_PASS = os.environ.get("SHOPDHP_ADMIN_PASS", "admin")
 
 APP_VERSION = "3.3"
 
